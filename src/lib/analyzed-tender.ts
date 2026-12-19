@@ -7,9 +7,12 @@ export type TenderRequirements = {
   similarProjects: string;
 };
 
+export type RequirementSources = Partial<Record<keyof TenderRequirements, string>>;
+
 export type StoredTender = {
   title: string;
   requirements: TenderRequirements;
+  sources?: RequirementSources;
 };
 
 const KEY = "procuremind.analyzed-tender";
@@ -27,9 +30,19 @@ export function loadAnalyzedTender(): StoredTender | null {
   try {
     const raw = sessionStorage.getItem(KEY);
     if (!raw) return null;
-    const p = JSON.parse(raw) as StoredTender;
-    if (!p?.requirements) return null;
-    return p;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const value = parsed as Partial<StoredTender>;
+    const requirements = value.requirements;
+    if (
+      !requirements ||
+      typeof value.title !== "string" ||
+      ![requirements.turnover, requirements.experience, requirements.certification, requirements.similarProjects].every(
+        (v) => typeof v === "string",
+      )
+    )
+      return null;
+    return value as StoredTender;
   } catch {
     return null;
   }
@@ -51,22 +64,42 @@ const allReqs = (a: TenderAnalysis) => [
 
 function pick(a: TenderAnalysis, words: string[]) {
   const hit = allReqs(a).find((r) => {
-    const t = r.requirement.toLowerCase();
+    const t = `${r.requirement} ${r.value}`.toLowerCase();
     return words.some((w) => t.includes(w));
   });
   const v = hit?.value?.trim();
-  return v && v !== NOT_SPECIFIED ? v : UNSPECIFIED;
+  const requirement = hit?.requirement?.trim();
+  return {
+    value:
+      v && v !== NOT_SPECIFIED
+        ? v
+        : requirement && requirement !== NOT_SPECIFIED
+          ? requirement
+          : UNSPECIFIED,
+    source: hit?.source?.trim() || UNSPECIFIED,
+  };
 }
 
 /** Pulls the four checkable criteria out of an AI tender analysis. */
 export function deriveRequirements(a: TenderAnalysis): StoredTender {
+  const turnover = pick(a, ["turnover", "annual revenue", "revenue"]);
+  const experience = pick(a, ["experience", "years in", "year of"]);
+  const certification = pick(a, ["iso", "certif", "quality"]);
+  const similarProjects = pick(a, ["similar", "completed project", "past project", "work order"]);
+
   return {
     title: a.overview.title && a.overview.title !== NOT_SPECIFIED ? a.overview.title : "Analyzed tender",
     requirements: {
-      turnover: pick(a, ["turnover", "annual revenue", "revenue"]),
-      experience: pick(a, ["experience", "years in", "year of"]),
-      certification: pick(a, ["iso", "certif", "quality"]),
-      similarProjects: pick(a, ["similar", "completed project", "past project", "work order"]),
+      turnover: turnover.value,
+      experience: experience.value,
+      certification: certification.value,
+      similarProjects: similarProjects.value,
+    },
+    sources: {
+      turnover: turnover.source,
+      experience: experience.source,
+      certification: certification.source,
+      similarProjects: similarProjects.source,
     },
   };
 }

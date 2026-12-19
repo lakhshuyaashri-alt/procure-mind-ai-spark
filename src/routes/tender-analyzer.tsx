@@ -50,6 +50,7 @@ function TenderAnalyzer() {
       return setError("Invalid file type. Only PDF tender documents are accepted.");
     if (f.size === 0) return setError("This PDF file is empty.");
     if (f.size > MAX_PDF_BYTES) return setError("This PDF is too large. Please upload a file under 15 MB.");
+    clearAnalyzedTender();
     setError(null); setResult(null); setText(""); setFile(f);
   };
 
@@ -58,6 +59,7 @@ function TenderAnalyzer() {
     setSourceName(label);
     const res = await analyze({ data: { text: extracted } });
     if (!res.ok) throw new Error(res.error);
+    saveAnalyzedTender(deriveRequirements(res.analysis));
     setResult(res.analysis);
   };
 
@@ -83,6 +85,7 @@ function TenderAnalyzer() {
   };
 
   const runSample = async () => {
+    clearAnalyzedTender();
     setError(null); setResult(null); setFile(null);
     try {
       setStatus("Analyzing Tender...");
@@ -137,7 +140,7 @@ function TenderAnalyzer() {
                 </div>
               </div>
               <button aria-label="Remove file" disabled={!!status}
-                onClick={() => { setFile(null); setResult(null); setText(""); setError(null); }}
+                onClick={() => { clearAnalyzedTender(); setFile(null); setResult(null); setText(""); setError(null); }}
                 className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
                 <X className="size-4" />
               </button>
@@ -201,6 +204,7 @@ function ReqCards({ items }: { items: Req[] }) {
 
 function Results({ a, text }: { a: TenderAnalysis; text: string }) {
   const ref = useScrollIntoView();
+  const navigate = useNavigate();
   const o = a.overview;
   const overview = [
     { label: "Tender Title", value: o.title, icon: FileText },
@@ -232,6 +236,20 @@ function Results({ a, text }: { a: TenderAnalysis; text: string }) {
       </Section>
 
       <Section title="Eligibility Requirements" icon={ListChecks}><ReqCards items={allReqs} /></Section>
+
+      <Card>
+        <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div>
+            <p className="text-sm font-semibold text-foreground">Compare your company with this tender</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Use the extracted eligibility criteria in the Smart Eligibility Checker.
+            </p>
+          </div>
+          <Button onClick={() => void navigate({ to: "/eligibility-checker" })}>
+            <ShieldCheck className="size-4" /> Check Eligibility for this Tender
+          </Button>
+        </CardContent>
+      </Card>
 
       <Section title="Required Documents" icon={Square}>
         {a.required_documents.length ? (

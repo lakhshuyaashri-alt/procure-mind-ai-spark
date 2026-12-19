@@ -1,18 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Check, X, Loader2, ShieldCheck, Info } from "lucide-react";
+import { Check, X, Loader2, ShieldCheck, Info, FileCheck2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusBadge } from "@/components/StatusBadge";
-import {
-  comparisonRows,
-  eligibilityInsights,
-  sampleCompany,
-  sampleTender,
-} from "@/lib/tender-data";
+import { sampleCompany, sampleTender } from "@/lib/tender-data";
+import { evaluate, type Evaluation } from "@/lib/eligibility";
+import { clearAnalyzedTender, loadAnalyzedTender, type StoredTender } from "@/lib/analyzed-tender";
 import { useScrollIntoView } from "@/lib/ui-helpers";
 
 export const Route = createFileRoute("/eligibility-checker")({
@@ -48,18 +45,27 @@ const fields = [
 
 function EligibilityChecker() {
   const [profile, setProfile] = useState({ ...sampleCompany });
+  const [analyzedTender, setAnalyzedTender] = useState<StoredTender | null>(null);
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState(false);
+  const [result, setResult] = useState<Evaluation | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAnalyzedTender(loadAnalyzedTender());
+  }, []);
 
   useEffect(() => {
     if (!checking) return;
     const t = setTimeout(() => {
       setChecking(false);
-      setResult(true);
     }, 1400);
     return () => clearTimeout(t);
   }, [checking]);
+
+  const tender = analyzedTender ?? {
+    title: sampleTender.title,
+    requirements: sampleTender.requirements,
+  };
 
   const run = () => {
     const empty = fields.filter((f) => !profile[f.key].trim());
@@ -68,16 +74,20 @@ function EligibilityChecker() {
       return;
     }
     setError(null);
-    setResult(false);
+    setResult(evaluate(profile, tender.requirements));
     setChecking(true);
   };
-
-  const req = sampleTender.requirements;
+  const requirementRows = [
+    ["Minimum Turnover", "turnover"],
+    ["Experience", "experience"],
+    ["Certification", "certification"],
+    ["Similar Projects", "similarProjects"],
+  ] as const;
 
   return (
     <AppShell
-      title="Tender Eligibility Checker"
-      description="Compare your company profile with the selected tender requirements."
+      title="Smart Eligibility Checker"
+      description="Compare your company profile with tender requirements and identify eligibility gaps."
     >
       <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr] lg:items-start">
         <Card>
@@ -93,7 +103,10 @@ function EligibilityChecker() {
                   <Input
                     id={f.key}
                     value={profile[f.key]}
-                    onChange={(e) => setProfile({ ...profile, [f.key]: e.target.value })}
+                    onChange={(e) => {
+                      setProfile({ ...profile, [f.key]: e.target.value });
+                      setResult(null);
+                    }}
                   />
                 </div>
               ))}
@@ -104,19 +117,45 @@ function EligibilityChecker() {
         <Card>
           <CardContent className="p-6 sm:p-7">
             <h2 className="text-base font-semibold text-foreground">Tender Requirements</h2>
-            <p className="mt-1 text-xs text-muted-foreground">{sampleTender.title}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{tender.title}</p>
+            {analyzedTender ? (
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-accent/70 px-3 py-2">
+                <span className="flex items-center gap-2 text-xs font-medium text-primary">
+                  <FileCheck2 className="size-4" /> Criteria from Tender Analyzer
+                </span>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  onClick={() => {
+                    clearAnalyzedTender();
+                    setAnalyzedTender(null);
+                    setResult(null);
+                  }}
+                >
+                  Use sample
+                </button>
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Sample tender requirements. Analyze a PDF to check against its extracted criteria.
+              </p>
+            )}
             <dl className="mt-5 divide-y divide-border">
-              {[
-                ["Minimum Turnover", req.turnover],
-                ["Experience", req.experience],
-                ["Certification", req.certification],
-                ["Similar Projects", req.similarProjects],
-              ].map(([k, v]) => (
-                <div key={k} className="flex items-center justify-between py-3">
-                  <dt className="text-sm text-muted-foreground">{k}</dt>
-                  <dd className="text-sm font-semibold text-foreground">{v}</dd>
-                </div>
-              ))}
+              {requirementRows.map(([label, key]) => {
+                const value = tender.requirements[key];
+                const source = analyzedTender?.sources?.[key];
+                return (
+                  <div key={key} className="py-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-sm text-muted-foreground">{label}</dt>
+                      <dd className="text-right text-sm font-semibold text-foreground">{value}</dd>
+                    </div>
+                    {source && source !== "Not specified" && (
+                      <p className="mt-1 text-right text-xs text-muted-foreground">Source: {source}</p>
+                    )}
+                  </div>
+                );
+              })}
             </dl>
           </CardContent>
         </Card>
@@ -143,19 +182,19 @@ function EligibilityChecker() {
         </Card>
       )}
 
-      {result && <ResultBlock />}
+      {result && !checking && <ResultBlock evaluation={result} tenderTitle={tender.title} />}
     </AppShell>
   );
 }
 
-function ResultBlock() {
-  const score = 75;
+function ResultBlock({ evaluation, tenderTitle }: { evaluation: Evaluation; tenderTitle: string }) {
+  const { rows, score, verdict, insights, recommendation, checkedCount, unassessed } = evaluation;
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
-    const t = setTimeout(() => setProgress(score), 80);
+    const t = setTimeout(() => setProgress(score ?? 0), 80);
     return () => clearTimeout(t);
-  }, []);
+  }, [score]);
 
   const r = 54;
   const c = 2 * Math.PI * r;
@@ -176,24 +215,25 @@ function ResultBlock() {
                 fill="none"
                 strokeWidth="12"
                 strokeLinecap="round"
-                className="stroke-warning transition-[stroke-dashoffset] duration-1000 ease-out"
+                className={`${verdict === "ELIGIBLE" ? "stroke-success" : verdict === "NOT ELIGIBLE" ? "stroke-destructive" : "stroke-warning"} transition-[stroke-dashoffset] duration-1000 ease-out`}
                 strokeDasharray={c}
                 strokeDashoffset={c - (c * progress) / 100}
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-3xl font-semibold text-foreground">{score}%</span>
+              <span className="text-3xl font-semibold text-foreground">{score === null ? "—" : `${score}%`}</span>
               <span className="text-[11px] text-muted-foreground">Match score</span>
             </div>
           </div>
           <div>
             <h2 className="text-base font-semibold text-foreground">Eligibility Result</h2>
-            <p className="mt-3 inline-flex items-center rounded-full bg-warning/15 px-3 py-1.5 text-xs font-semibold tracking-wide text-warning ring-1 ring-inset ring-warning/30">
-              PARTIALLY ELIGIBLE
+            <p className={`mt-3 inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold tracking-wide ring-1 ring-inset ${verdict === "ELIGIBLE" ? "bg-success/12 text-success ring-success/25" : verdict === "NOT ELIGIBLE" ? "bg-destructive/12 text-destructive ring-destructive/25" : "bg-warning/15 text-warning ring-warning/30"}`}>
+              {verdict}
             </p>
             <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">
-              Three of four mandatory criteria are satisfied. One gap must be addressed or clarified
-              with the procuring department before submitting a bid.
+              {score === null
+                ? "The tender did not provide enough checkable criteria to calculate a match score. Review the source tender before deciding."
+                : `${checkedCount} of 4 criteria could be assessed${unassessed.length ? `; ${unassessed.length} require verification` : ""}. This result is based on “${tenderTitle}”.`}
             </p>
           </div>
         </CardContent>
@@ -213,13 +253,19 @@ function ResultBlock() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {comparisonRows.map((row) => (
+                {rows.map((row) => (
                   <tr key={row.requirement} className="transition-colors hover:bg-secondary/50">
                     <td className="py-3.5 font-medium text-foreground">{row.requirement}</td>
                     <td className="py-3.5 text-muted-foreground">{row.required}</td>
                     <td className="py-3.5 text-muted-foreground">{row.company}</td>
                     <td className="py-3.5">
-                      <StatusBadge status={row.status} />
+                      {row.assessed ? (
+                        <StatusBadge status={row.status} />
+                      ) : (
+                        <span className="inline-flex rounded-full bg-secondary px-2.5 py-1 text-[11px] font-semibold tracking-wide text-muted-foreground ring-1 ring-inset ring-border">
+                          NOT ASSESSED
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -233,21 +279,23 @@ function ResultBlock() {
         <CardContent className="p-6 sm:p-8">
           <h2 className="text-base font-semibold text-foreground">Eligibility Insights</h2>
           <ul className="mt-4 space-y-2.5">
-            {eligibilityInsights.map((i) => (
+            {insights.map((i) => (
               <li key={i.text} className="flex items-center gap-2.5 text-sm">
                 {i.ok ? (
                   <Check className="size-4 shrink-0 text-success" />
+                ) : i.text.includes("not specified clearly enough") ? (
+                  <Info className="size-4 shrink-0 text-muted-foreground" />
                 ) : (
                   <X className="size-4 shrink-0 text-destructive" />
                 )}
-                <span className={i.ok ? "text-foreground" : "text-destructive"}>{i.text}</span>
+                <span className={i.ok ? "text-foreground" : i.assessed ? "text-destructive" : "text-muted-foreground"}>{i.text}</span>
               </li>
             ))}
           </ul>
           <div className="mt-6 rounded-xl border border-primary/25 bg-primary/6 p-4">
             <p className="text-xs font-semibold tracking-wide text-primary">RECOMMENDATION</p>
             <p className="mt-1.5 text-sm text-foreground">
-              Review the similar-project requirement before proceeding with the tender.
+              {recommendation}
             </p>
           </div>
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-border bg-secondary/50 p-4">
